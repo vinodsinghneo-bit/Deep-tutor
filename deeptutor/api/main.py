@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+from typing import TypedDict
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,6 +33,12 @@ class _SuppressWsNoise(logging.Filter):
 
 
 logging.getLogger("uvicorn.error").addFilter(_SuppressWsNoise())
+
+
+class _CorsSettings(TypedDict):
+    allow_origins: list[str]
+    allow_origin_regex: str | None
+
 
 CONFIG_DRIFT_ERROR_TEMPLATE = (
     "Configuration Drift Detected: Capability tool references {drift} are not "
@@ -79,6 +86,20 @@ def validate_tool_consistency():
     except Exception:
         logger.exception("Failed to load configuration for validation")
         raise
+
+
+def _split_origins(value: str | None) -> list[str]:
+    if not value:
+        return []
+    origins: list[str] = []
+    seen: set[str] = set()
+    for raw in value.replace("\n", ",").split(","):
+        origin = raw.strip().rstrip("/")
+        if not origin or origin in seen:
+            continue
+        origins.append(origin)
+        seen.add(origin)
+    return origins
 
 
 def _build_cors_settings() -> dict[str, object]:
@@ -265,6 +286,7 @@ app.mount(
 # Some router modules load YAML settings at import time.
 from deeptutor.api.routers import (
     agent_config,
+    audio as audio_router,
     attachments,
     auth,
     book,
@@ -354,6 +376,7 @@ app.include_router(
 app.include_router(skills.router, prefix="/api/v1/skills", tags=["skills"], dependencies=_auth)
 app.include_router(tools_router.router, prefix="/api/v1/tools", tags=["tools"], dependencies=_auth)
 app.include_router(system.router, prefix="/api/v1/system", tags=["system"], dependencies=_auth)
+app.include_router(audio_router.router, prefix="/api/v1/audio", tags=["audio"], dependencies=_auth)
 app.include_router(
     plugins_api.router, prefix="/api/v1/plugins", tags=["plugins"], dependencies=_auth
 )

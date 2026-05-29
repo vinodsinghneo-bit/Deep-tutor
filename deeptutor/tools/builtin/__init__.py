@@ -17,7 +17,7 @@ class _PromptHintsMixin:
     """Shared prompt-hint loader for built-in tools."""
 
     def get_prompt_hints(self, language: str = "en"):
-        return load_prompt_hints(self.name, language=language)
+        return load_prompt_hints(str(getattr(self, "name", "")), language=language)
 
 
 class BrainstormTool(_PromptHintsMixin, BaseTool):
@@ -1106,6 +1106,75 @@ class AskUserTool(_PromptHintsMixin, BaseTool):
         )
 
 
+class TTSTool(_PromptHintsMixin, BaseTool):
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="tts",
+            description="Convert text to speech audio using the configured TTS provider.",
+            parameters=[
+                ToolParameter(
+                    name="text",
+                    type="string",
+                    description="The text to synthesize into speech.",
+                ),
+                ToolParameter(
+                    name="language",
+                    type="string",
+                    description="Target language code, e.g. 'en' or 'zh'. Defaults to auto-detect.",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="voice",
+                    type="string",
+                    description="Specific voice ID to use. Overrides the default for the language.",
+                    required=False,
+                ),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        import uuid
+        from pathlib import Path
+
+        from deeptutor.services.tts.config import load_tts_config
+        from deeptutor.services.tts.providers import get_tts_provider
+
+        text = kwargs.get("text", "")
+        if not text.strip():
+            return ToolResult(content="No text provided for synthesis.")
+
+        config = load_tts_config()
+        provider: Any = get_tts_provider(config)
+
+        language = kwargs.get("language") or ""
+        voice = kwargs.get("voice") or ""
+
+        # Resolve voice from language if not explicitly set
+        if not voice:
+            if language and config.voices.get(language):
+                voice = config.voices[language]
+            else:
+                voice = provider.detect_voice(text, config.voices)
+
+        audio_data = await provider.synthesize(text=text, voice=voice or None)
+
+        from deeptutor.services.path_service import get_path_service
+
+        session_id = kwargs.get("session_id", "default")
+        audio_dir = get_path_service().workspace_root / "chat" / "audio" / session_id
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"{uuid.uuid4().hex}.mp3"
+        audio_path: Path = audio_dir / filename
+        audio_path.write_bytes(audio_data)
+
+        relative_path = f"{session_id}/{filename}"
+        audio_url = f"/api/v1/audio/{relative_path}"
+        return ToolResult(
+            content=f"Audio generated successfully ({len(audio_data)} bytes).",
+            metadata={"audio_url": audio_url, "audio_path": str(audio_path)},
+        )
+
+
 BUILTIN_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     BrainstormTool,
     RAGTool,
@@ -1121,6 +1190,7 @@ BUILTIN_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     WriteNoteTool,
     GithubTool,
     AskUserTool,
+    TTSTool,
 )
 
 # Tools whose implementation is parked while we redesign them. NOT loaded
@@ -1147,6 +1217,7 @@ USER_TOGGLEABLE_TOOL_NAMES: tuple[str, ...] = (
     "paper_search",
     "code_execution",
     "reason",
+    "tts",
 )
 
 TOOL_ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
