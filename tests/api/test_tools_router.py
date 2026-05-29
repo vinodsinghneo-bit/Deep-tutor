@@ -45,6 +45,7 @@ async def test_list_builtin_tools_marks_toggleable_set(
         "paper_search",
         "code_execution",
         "reason",
+        "tts",
     }
 
     # Locked-on (non-toggleable, non-coming-soon) tools always report
